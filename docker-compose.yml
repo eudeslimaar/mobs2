@@ -1,0 +1,86 @@
+name: mobs2
+
+services:
+  db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mobs2_user
+      POSTGRES_PASSWORD: mobs2_pass
+      POSTGRES_DB: mobs2_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mobs2_user -d mobs2_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [mobs2-net]
+
+  vehicle-service:
+    build:
+      context: ./vehicle-service
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://vehicle-service:8000
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: mobs2_db
+      DB_USERNAME: mobs2_user
+      DB_PASSWORD: mobs2_pass
+    ports:
+      - "8001:8000" # opcional: acessar Laravel direto
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    networks: [mobs2-net]
+    volumes:
+      - ./vehicle-service:/var/www/html
+
+  telemetry-service:
+    build:
+      context: ./telemetry-service
+    environment:
+      # NODE_ENV: production
+      WS_ENABLED: "true"
+      TICK_MS: "2000"
+    ports:
+      - "3002:3000" # opcional: acessar Telemetry direto
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('net').createConnection(3000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks: [mobs2-net]
+
+  nginx:
+    build:
+      context: .
+      dockerfile: ./nginx/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      vehicle-service:
+        condition: service_healthy
+      telemetry-service:
+        condition: service_healthy
+    networks: [mobs2-net]
+
+volumes:
+  postgres_data:
+
+networks:
+  mobs2-net:
+    driver: bridge
